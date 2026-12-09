@@ -1,7 +1,6 @@
 package com.example.quizgame
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,9 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,9 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,7 +36,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.xr.compose.platform.LocalSpatialCapabilities
 import androidx.xr.compose.platform.LocalSpatialConfiguration
-import androidx.xr.compose.platform.SpatialConfiguration
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.layout.SubspaceModifier
@@ -54,9 +46,13 @@ import com.example.quizgame.networked.QuizViewModel
 import com.example.quizgame.ui.game.GameView
 import com.example.quizgame.ui.theme.QuizGameTheme
 import kotlinx.coroutines.delay
+import androidx.xr.compose.platform.LocalSession
+import androidx.xr.scenecore.scene
 
-enum class state {
-    start,  loading, game
+enum class QuizScreen {
+    Start,
+    Loading,
+    Game
 }
 
 class MainActivity : ComponentActivity() {
@@ -65,105 +61,86 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        var QuizObj = QuizViewModel()
-        setContent {
-            val navController = rememberNavController()
+        val quizObj = QuizViewModel()
 
-            fun RemoveState()
-            {
+        setContent {
+            val session = LocalSession.current
+            val navController = rememberNavController()
+            val spatialConfiguration = LocalSpatialConfiguration.current
+            val isSpatialUiEnabled = LocalSpatialCapabilities.current.isSpatialUiEnabled
+
+            fun removeState() {
                 navController.popBackStack()
             }
 
-            fun AddState(nextState: state)
-            {
-                navController.navigate(nextState.name);
+            fun addState(nextState: QuizScreen) {
+                navController.navigate(nextState.name)
             }
 
-
-            fun ResetState()
-            {
-                navController.popBackStack(state.start.name,true)
-                AddState(state.start);
-                QuizObj.reset();
+            fun resetState() {
+                navController.popBackStack(QuizScreen.Start.name, inclusive = true)
+                addState(QuizScreen.Start)
             }
-
-
 
             QuizGameTheme {
-                val spatialConfiguration = LocalSpatialConfiguration.current
-                if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
+                val appNavHost: @Composable () -> Unit = {
+                    NavHost(
+                        navController = navController,
+                        startDestination = QuizScreen.Start.name
+                    ) {
+                        composable(QuizScreen.Start.name) {
+                            if (isSpatialUiEnabled) {
+                                MySpatialContent(
+                                    startGame = { addState(QuizScreen.Loading) }
+                                )
+                            } else {
+                                My2DContent(
+                                    onRequestFullSpaceMode = { session?.scene?.requestFullSpace() },
+                                    quizObj = quizObj,
+                                    startGame = { addState(QuizScreen.Loading) },
+                                    xr = false
+                                )
+                            }
+                        }
+                        composable(QuizScreen.Loading.name) {
+                            Surface {
+                                GenerateQuiz(
+                                    modifier = Modifier,
+                                    quizObj = quizObj,
+                                    addFunc = { addState(QuizScreen.Game) },
+                                    onFail = ::removeState
+                                )
+                            }
+                        }
+                        composable(QuizScreen.Game.name) {
+                            Surface {
+                                GameView(
+                                    quizObj = quizObj,
+                                    modifier = Modifier,
+                                    countDownTime = 15,
+                                    navBack = ::resetState
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isSpatialUiEnabled) {
                     Subspace {
                         SpatialPanel(
-                            SubspaceModifier.width(1280.dp).height(800.dp)
+                            modifier = SubspaceModifier
+                                .width(1280.dp)
+                                .height(800.dp)
                                 .movable()
-                        )
-                        {
-                        NavHost(navController, startDestination = state.start.name)
-                        {
-                            composable(state.start.name) {
-                                MySpatialContent()
-                                {
-                                    AddState(state.loading)
-                                }
-                            }
-                            composable(state.loading.name) {
-                                    Surface {
-                                        GenerateQuiz(modifier = Modifier, quizObj = QuizObj, {
-                                            AddState(state.game)
-                                        }, ::RemoveState)
-                                    }
-                            }
-                            composable(state.game.name) {
-                                    Surface {
-                                        GameView( QuizObj,  Modifier, 15,::ResetState)
-                                    }
-                            }
+                        ) {
+                            appNavHost()
                         }
-
-
                     }
-                }
-
-            }
-                else
-                {
+                } else {
                     Surface(modifier = Modifier.fillMaxSize()) {
-                    NavHost(navController, startDestination = state.start.name)
-                    {
-                        composable(state.start.name) {
-
-                                My2DContent(
-                                    onRequestFullSpaceMode =
-                                        spatialConfiguration::requestFullSpaceMode,
-                                    QuizObj,
-                                    startGame = {
-                                        AddState(state.loading)
-                                                },
-                                    xr= false,
-
-                                )
-
-                        }
-                        composable(state.loading.name) {
-
-                                GenerateQuiz(modifier = Modifier, quizObj = QuizObj, {
-                                    AddState(state.game)
-                                }, ::RemoveState)
-
-                        }
-                        composable(state.game.name) {
-
-                            GameView( QuizObj,  Modifier, 15,::ResetState)
-
-
-                        }
-
-
+                        appNavHost()
                     }
-                        }
                 }
-
-
             }
         }
     }
@@ -171,102 +148,123 @@ class MainActivity : ComponentActivity() {
 
 @SuppressLint("RestrictedApi")
 @Composable
-fun MySpatialContent(startGame: ()->Unit) {
-
-        Surface {
-            StartMenu (modifier = Modifier.padding(48.dp),startGame,true)
-        }
-
+fun MySpatialContent(startGame: () -> Unit) {
+    Surface {
+        StartMenu(
+            modifier = Modifier.padding(48.dp),
+            startGame = startGame,
+            xr = true
+        )
+    }
 }
 
 @SuppressLint("RestrictedApi")
 @Composable
-fun GenerateQuiz(modifier: Modifier, quizObj: QuizViewModel, AddFunc: ()-> Unit,  onFail: ()->Unit) {
-    var quiz by remember{mutableStateOf(quizObj)}
-    var done by remember{mutableStateOf(false)}
+fun GenerateQuiz(
+    modifier: Modifier,
+    quizObj: QuizViewModel,
+    addFunc: () -> Unit,
+    onFail: () -> Unit
+) {
+    val quiz by remember { mutableStateOf(quizObj) }
+    var done by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit, block = {
-        quiz.getQuizList(15)
-    })
+    LaunchedEffect(Unit) {
+        quiz.reset()
+        quiz.getQuizList(15)    }
 
-    LaunchedEffect(Unit, block = {
-        while(!done) {
-            if(!quiz.quizList.isEmpty())
-            {
-                done=true
-                AddFunc();
-
+    LaunchedEffect(Unit) {
+        while (!done) {
+            if (quiz.quizList.isNotEmpty()) {
+                done = true
+                addFunc()
             }
-            delay(1000)
+            delay(1000L)
         }
-    })
+    }
 
     Surface {
-            if(quiz.errorMsg.isEmpty()) {
-                CircularProgressIndicator(
-                    modifier = modifier.fillMaxSize().wrapContentSize(Alignment.Center)
-                        .width(200.dp)
-                        .height(200.dp),
-                    color = MaterialTheme.colorScheme.secondary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
-            }
-        else{
-            Column( modifier.fillMaxSize()
-                ,horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
+        if (quiz.errorMsg.isEmpty()) {
+            CircularProgressIndicator(
+                modifier = modifier
+                    .fillMaxSize()
+                    .wrapContentSize(Alignment.Center)
+                    .width(200.dp)
+                    .height(200.dp),
+                color = MaterialTheme.colorScheme.secondary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+        } else {
+            Column(
+                modifier = modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(quiz.errorMsg)
                 Button(onClick = onFail) {
                     Text("back to start Menu")
                 }
             }
-
         }
     }
 }
 
 @SuppressLint("RestrictedApi")
 @Composable
-fun My2DContent(onRequestFullSpaceMode: () -> Unit, quizObj: QuizViewModel, startGame: ()->Unit, xr: Boolean) {
-    var quiz by remember{mutableStateOf(quizObj)}
-    val context: Context = LocalContext.current
-
-    LaunchedEffect(quiz) {
-    }
+fun My2DContent(
+    onRequestFullSpaceMode: () -> Unit,
+    quizObj: QuizViewModel,
+    startGame: () -> Unit,
+    xr: Boolean
+) {
+    val isSpatialUiEnabled = LocalSpatialCapabilities.current.isSpatialUiEnabled
 
     Surface {
         Row(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            StartMenu (modifier = Modifier.padding(48.dp,),
-                {
-                    if(SpatialConfiguration.hasXrSpatialFeature(context))
-                    {
-                        onRequestFullSpaceMode();
+            StartMenu(
+                modifier = Modifier.padding(48.dp),
+                startGame = {
+                    if (isSpatialUiEnabled) {
+                        onRequestFullSpaceMode()
                     }
-                    startGame();
+                    startGame()
                 },
-                xr
+                xr = xr
             )
         }
     }
 }
 
 @Composable
-fun StartMenu(modifier: Modifier = Modifier, startGame: ()-> Unit, xr: Boolean) {
-    Column( modifier.fillMaxWidth().fillMaxHeight()
-        ,horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        Text("QUIZ GAME", modifier.fillMaxWidth(), fontSize = (if (!xr) 30.sp else 50.sp),     textAlign = TextAlign.Center,
+fun StartMenu(modifier: Modifier = Modifier, startGame: () -> Unit, xr: Boolean) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .fillMaxHeight(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "QUIZ GAME",
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = if (!xr) 30.sp else 50.sp,
+            textAlign = TextAlign.Center
         )
-        Text("on starting the game you will be given 15 questions, and 10 seconds to answer each one, try to get as many right as you can", modifier.padding(5.dp).fillMaxWidth(), fontSize =  (if (!xr) 20.sp else 30.sp))
+        Text(
+            text = "on starting the game you will be given 15 questions, and 10 seconds to answer each one, try to get as many right as you can",
+            modifier = Modifier
+                .padding(5.dp)
+                .fillMaxWidth(),
+            fontSize = if (!xr) 20.sp else 30.sp
+        )
         Button(onClick = startGame) {
-            Text("press here to start", fontSize = (if (!xr) 20.sp else 40.sp))
+            Text(
+                text = "press here to start",
+                fontSize = if (!xr) 20.sp else 40.sp
+            )
         }
     }
 }
-
-
-
-
